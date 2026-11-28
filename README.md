@@ -1,11 +1,13 @@
-[![make.fun](https://make.fun/badge/news-image-20261128.svg)](https://make.fun/bounty/news-image-20261128)
+[![make.fun · news-image-20261128](https://make.fun/badge/news-image-20261128.svg)](https://make.fun/bounty/news-image-20261128?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261128)
+[![rank](https://make.fun/badge/news-image-20261128/Boyoke-Encok/news-image-20261128/rank.svg)](https://make.fun/bounty/news-image-20261128/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261128)
+[![reward](https://make.fun/badge/news-image-20261128/Boyoke-Encok/news-image-20261128/reward.svg)](https://make.fun/bounty/news-image-20261128?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261128)
 
 # The World in One Day — Saturday, 28 November 2026
 
 A newspaper-style poster that sums up Saturday 28 November 2026 in a
 single image: six stories from six places, each with a small pictogram,
 a headline, a one-line summary and its source. Built for the make.fun
-bounty [Sum up 28 November's world news in one image](https://make.fun/c/news-image-20261128)
+bounty [Sum up 28 November's world news in one image](https://make.fun/bounty/news-image-20261128)
 ($100 shared by the top 50 entries; entries close 30 November 2026).
 
 ## The six stories
