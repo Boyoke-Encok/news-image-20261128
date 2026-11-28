@@ -1,37 +1,43 @@
-# Saturday, 28 November 2026 — The World in One Image
+[![make.fun](https://make.fun/badge/news-image-20261128.svg)](https://make.fun/bounty/news-image-20261128)
 
-[![make.fun · news-image-20261128](https://make.fun/badge/news-image-20261128.svg)](https://make.fun/bounty/news-image-20261128?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261128)
-[![rank](https://make.fun/badge/news-image-20261128/Boyoke-Encok/news-image-20261128/rank.svg)](https://make.fun/bounty/news-image-20261128/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261128)
-[![reward](https://make.fun/badge/news-image-20261128/Boyoke-Encok/news-image-20261128/reward.svg)](https://make.fun/bounty/news-image-20261128?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261128)
+# The World in One Day — Saturday, 28 November 2026
 
-This is an entry for the [make.fun bounty "Sum up 28 November's world news in one image"](https://make.fun/bounty/news-image-20261128) (`news-image-20261128`, $100, top 50). The image is a newspaper-style poster drawn from scratch with a pure-Python-stdlib script (`news-image-20261128-draw.py`): it names the day — **Saturday, 28 November 2026** — and sums up the day's six most consequential stories across regions and fields, each with its own pictogram, headline and one-line detail. `main.ts` (Node 22, standard library only) copies `entry.png` to the output directory, validating that it is a whole PNG of at most 1024×1024 pixels and 1 MiB.
+A newspaper-style poster that sums up Saturday 28 November 2026 in a
+single image: six stories from six places, each with a small pictogram,
+a headline, a one-line summary and its source. Built for the make.fun
+bounty [Sum up 28 November's world news in one image](https://make.fun/c/news-image-20261128)
+($100 shared by the top 50 entries; entries close 30 November 2026).
 
 ## The six stories
 
-1. **School blast kills 7 in Kunar, Afghanistan** — An explosion at a depot storing mining explosives beside a middle school in Asadabad, Kunar province, killed seven students and injured up to 99 people on Saturday morning. *Source: Reuters, 28 Nov 2026 ("Afghanistan school blast kills 7 students, injures up to 99").*
-2. **Taiwan votes as China sends jets** — Taiwan held local elections in 22 cities and counties, with a referendum on reversing the nuclear-free energy policy, as China sent 33 warplanes and eight warships around the island. *Source: Reuters / One Turn world news roundup, 28 Nov 2026.*
-3. **Israeli strike kills two MSF staff in Gaza** — Two Médecins Sans Frontières staff were killed by an Israeli strike outside a clinic in Gaza City late on Friday, the charity said. *Source: The Guardian, 28 Nov 2026 ("Two Médecins Sans Frontières staff killed by Israeli strike in Gaza, charity says"); MSF, 28 Nov 2026.*
-4. **Victoria ends 12 years of Labor rule** — Australia's conservatives won a landslide in Victoria's state election, ending 12 years of Labor government; Premier Ben Carroll conceded and Liberal leader Jess Wilson is set to become the state's first popularly elected female premier. *Source: AP / One Turn, 28 Nov 2026.*
-5. **Cult leader guilty of 123 deaths in Kenya** — A court in Mombasa found doomsday cult leader Paul Mackenzie guilty of the manslaughter of 123 of his followers, who he told to fast to death in the Shakahola forest. *Source: AP, 28 Nov 2026.*
-6. **All Blacks beat England 26-8** — New Zealand beat England 26-8 at Twickenham to take third place in the Nations Championship, a week after England's record win over them. *Source: Reuters, 28 Nov 2026 ("New Zealand dig deep to beat England 26-8 in third-place playoff"); Sky Sports, 28 Nov 2026.*
+| # | Place | Story | Source |
+|---|-------|-------|--------|
+| 1 | Afghanistan | School blast kills 7 in Kunar — a mining-explosives depot beside a school in Asadabad blows up; 99 hurt | Reuters, 28 Nov |
+| 2 | Taiwan | Taiwan votes as China sends jets — local polls and a nuclear vote; 33 warplanes, 8 ships near the island | Reuters, 28 Nov |
+| 3 | Gaza | Israeli strike kills two MSF staff — two aid workers killed outside a Gaza City clinic | Guardian, MSF, 28 Nov |
+| 4 | Australia | Victoria ends 12 years of Labor rule — Liberals win a landslide; Jess Wilson to be premier | AP, 28 Nov |
+| 5 | Kenya | Cult leader guilty of 123 deaths — Paul Mackenzie; the Shakahola fast-to-death cult | AP, 28 Nov |
+| 6 | Sport | All Blacks beat England 26-8 — New Zealand take third place at Twickenham | Reuters, 28 Nov |
 
-Nothing in the image is speculative, and nothing dates from before 13 November 2026. All six stories happened, or were first reported, on Saturday 28 November 2026.
+## How the image is made
 
-## How to run
+`news-image-20261128-draw.py` draws the poster from scratch with the
+Python standard library only — no Pillow, no numpy, no network. It
+carries its own 5x7 bitmap font, six hand-drawn pictograms (blast,
+ballot box, red cross, parliament, scales of justice, rugby ball) and
+its own PNG encoder (zlib + struct), and writes a deterministic
+1024x1024 `entry.png`. `main.ts` (Node 22, stdlib only) validates that
+file against the gate limits and copies it to the output directory.
+
+## Run it
 
 ```sh
+python3 news-image-20261128-draw.py        # regenerates entry.png
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
 
-This writes `out/entry.png` (1024×1024 PNG, 18,121 bytes) and logs its dimensions, size and sha256. Running it twice produces byte-identical output.
-
-To regenerate the image from scratch:
-
-```sh
-python3 news-image-20261128-draw.py
-```
-
-The draw script uses only the Python standard library (no Pillow, no numpy): it rasterises the poster with an embedded 5×7 bitmap font and encodes the PNG by hand with `zlib`.
+Running the generator twice produces byte-identical PNGs; running
+`main.ts` twice copies the same bytes both times.
 
 ## License
 

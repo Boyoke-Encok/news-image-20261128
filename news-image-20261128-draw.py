@@ -1,352 +1,389 @@
 #!/usr/bin/env python3
-"""Draw entry.png for the make.fun bounty news-image-20261128.
+"""Draw the 28 November 2026 world-news poster (1024x1024 PNG).
 
-A newspaper-style poster summing up Saturday 28 November 2026's world news:
-six stories, each with a pictogram, a headline and a one-line detail.
+Pure Python standard library only: no Pillow, no numpy, no network.
+The poster is a newspaper front page: a navy masthead with the date,
+then six story cards in a 2x3 grid, each with its own pictogram,
+headline, short body and source line. Run it twice and the output
+bytes are identical.
 
-Pure Python standard library only (no Pillow, no numpy): the poster is
-rasterised into a bytearray with an embedded 5x7 bitmap font and the PNG
-is encoded by hand with zlib. Output is deterministic: running this script
-twice produces byte-identical entry.png.
+Usage:
+    python3 news-image-20261128-draw.py [output-path]
 """
 
 import hashlib
 import struct
+import sys
 import zlib
 
-W = H = 1024
-
-# ---------------------------------------------------------------- palette
-PAPER = (245, 239, 227)   # warm newsprint
-INK = (26, 26, 26)
-NAVY = (22, 35, 63)
-GOLD = (201, 162, 39)
-RED = (179, 38, 30)
-WHITE = (255, 255, 255)
-GREY = (90, 90, 90)
-CARD = (255, 255, 255)
-ICON_BG = (239, 233, 218)
-SLATE = (91, 107, 127)
-ORANGE = (224, 123, 57)
-BLUE = (46, 94, 140)
-TEAL = (14, 124, 123)
-OLIVE = (107, 124, 46)
-PURPLE = (106, 76, 147)
-RUST = (180, 85, 45)
-BROWN = (138, 125, 107)
-YELLOW = (232, 184, 75)
-
 # ---------------------------------------------------------------- canvas
-buf = bytearray(W * H * 3)
+
+WIDTH = 1024
+HEIGHT = 1024
+
+CREAM = (250, 244, 230)
+PAPER = (253, 251, 246)
+INK = (24, 28, 40)
+NAVY = (18, 32, 62)
+GOLD = (214, 164, 32)
+RED = (178, 44, 36)
+MUTED = (84, 88, 102)
 
 
-def set_px(x, y, c):
-    if 0 <= x < W and 0 <= y < H:
-        i = (y * W + x) * 3
-        buf[i], buf[i + 1], buf[i + 2] = c
+class Sheet:
+    """A plain RGB pixel buffer with rectangle and text helpers."""
+
+    def __init__(self, width, height, base):
+        self.width = width
+        self.height = height
+        self.pixels = bytearray(bytes(base) * (width * height))
+
+    def dot(self, x, y, colour):
+        if 0 <= x < self.width and 0 <= y < self.height:
+            at = (y * self.width + x) * 3
+            self.pixels[at:at + 3] = bytes(colour)
+
+    def block(self, x, y, w, h, colour):
+        x0 = max(0, x)
+        y0 = max(0, y)
+        x1 = min(self.width, x + w)
+        y1 = min(self.height, y + h)
+        row = bytes(colour) * (x1 - x0)
+        for yy in range(y0, y1):
+            at = (yy * self.width + x0) * 3
+            self.pixels[at:at + len(row)] = row
+
+    def frame(self, x, y, w, h, colour, thick=2):
+        self.block(x, y, w, thick, colour)
+        self.block(x, y + h - thick, w, thick, colour)
+        self.block(x, y, thick, h, colour)
+        self.block(x + w - thick, y, thick, h, colour)
+
+    def disc(self, cx, cy, rx, ry, colour):
+        for yy in range(cy - ry, cy + ry + 1):
+            dy = (yy - cy) / ry
+            span = int(rx * (1.0 - dy * dy) ** 0.5)
+            self.block(cx - span, yy, span * 2 + 1, 1, colour)
+
+    def triangle(self, apex_x, apex_y, half_base, height, colour):
+        for step in range(height):
+            half = int(half_base * step / max(1, height - 1))
+            self.block(apex_x - half, apex_y + step, half * 2 + 1, 1, colour)
 
 
-def rect(x, y, w, h, c):
-    for yy in range(y, y + h):
-        base = (yy * W + x) * 3
-        for xx in range(w):
-            i = base + xx * 3
-            buf[i], buf[i + 1], buf[i + 2] = c
+# ------------------------------------------------------------- bitmap font
 
-
-def fill(c):
-    for i in range(0, len(buf), 3):
-        buf[i], buf[i + 1], buf[i + 2] = c
-
-
-# ---------------------------------------------------------------- 5x7 font
-FONT = {
-    'A': ("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
-    'B': ("11110", "10001", "10001", "11110", "10001", "10001", "11110"),
-    'C': ("01110", "10001", "10000", "10000", "10000", "10001", "01110"),
-    'D': ("11110", "10001", "10001", "10001", "10001", "10001", "11110"),
-    'E': ("11111", "10000", "10000", "11110", "10000", "10000", "11111"),
-    'F': ("11111", "10000", "10000", "11110", "10000", "10000", "10000"),
-    'G': ("01110", "10001", "10000", "10111", "10001", "10001", "01111"),
-    'H': ("10001", "10001", "10001", "11111", "10001", "10001", "10001"),
-    'I': ("01110", "00100", "00100", "00100", "00100", "00100", "01110"),
-    'J': ("00111", "00010", "00010", "00010", "00010", "10010", "01100"),
-    'K': ("10001", "10010", "10100", "11000", "10100", "10010", "10001"),
-    'L': ("10000", "10000", "10000", "10000", "10000", "10000", "11111"),
-    'M': ("10001", "11011", "10101", "10101", "10001", "10001", "10001"),
-    'N': ("10001", "11001", "10101", "10011", "10001", "10001", "10001"),
-    'O': ("01110", "10001", "10001", "10001", "10001", "10001", "01110"),
-    'P': ("11110", "10001", "10001", "11110", "10000", "10000", "10000"),
-    'Q': ("01110", "10001", "10001", "10001", "10101", "10010", "01101"),
-    'R': ("11110", "10001", "10001", "11110", "10100", "10010", "10001"),
-    'S': ("01111", "10000", "10000", "01110", "00001", "00001", "11110"),
-    'T': ("11111", "00100", "00100", "00100", "00100", "00100", "00100"),
-    'U': ("10001", "10001", "10001", "10001", "10001", "10001", "01110"),
-    'V': ("10001", "10001", "10001", "10001", "10001", "01010", "00100"),
-    'W': ("10001", "10001", "10001", "10101", "10101", "10101", "01010"),
-    'X': ("10001", "10001", "01010", "00100", "01010", "10001", "10001"),
-    'Y': ("10001", "10001", "01010", "00100", "00100", "00100", "00100"),
-    'Z': ("11111", "00001", "00010", "00100", "01000", "10000", "11111"),
-    '0': ("01110", "10001", "10011", "10101", "11001", "10001", "01110"),
-    '1': ("00100", "01100", "00100", "00100", "00100", "00100", "01110"),
-    '2': ("01110", "10001", "00001", "00110", "01000", "10000", "11111"),
-    '3': ("11111", "00010", "00100", "00010", "00001", "10001", "01110"),
-    '4': ("00010", "00110", "01010", "10010", "11111", "00010", "00010"),
-    '5': ("11111", "10000", "11110", "00001", "00001", "10001", "01110"),
-    '6': ("00110", "01000", "10000", "11110", "10001", "10001", "01110"),
-    '7': ("11111", "00001", "00010", "00100", "01000", "01000", "01000"),
-    '8': ("01110", "10001", "10001", "01110", "10001", "10001", "01110"),
-    '9': ("01110", "10001", "10001", "01111", "00001", "00010", "01100"),
-    ' ': ("00000", "00000", "00000", "00000", "00000", "00000", "00000"),
-    '.': ("00000", "00000", "00000", "00000", "00000", "01100", "01100"),
-    ',': ("00000", "00000", "00000", "00000", "01100", "00100", "01000"),
-    ':': ("00000", "01100", "01100", "00000", "01100", "01100", "00000"),
-    ';': ("00000", "01100", "01100", "00000", "01100", "00100", "01000"),
-    '!': ("00100", "00100", "00100", "00100", "00100", "00000", "00100"),
-    '?': ("01110", "10001", "00001", "00110", "00100", "00000", "00100"),
-    "'": ("00100", "00100", "01000", "00000", "00000", "00000", "00000"),
-    '-': ("00000", "00000", "00000", "01110", "00000", "00000", "00000"),
-    '/': ("00001", "00010", "00010", "00100", "01000", "01000", "10000"),
-    '(': ("00010", "00100", "01000", "01000", "01000", "00100", "00010"),
-    ')': ("01000", "00100", "00010", "00010", "00010", "00100", "01000"),
-    '&': ("01100", "10010", "10100", "01000", "10101", "10010", "01101"),
-    '%': ("11001", "11010", "00010", "00100", "01000", "01011", "10011"),
-    '+': ("00000", "00100", "00100", "01110", "00100", "00100", "00000"),
-    '=': ("00000", "00000", "11111", "00000", "11111", "00000", "00000"),
-    '"': ("01010", "01010", "01010", "00000", "00000", "00000", "00000"),
+# Every glyph is 7 rows of 5 cells, '#' inked. A small hand-drawn
+# 5x7 face: capitals, digits and the punctuation the poster needs.
+GLYPHS = {
+    "A": [" ### ", "#   #", "#   #", "#####", "#   #", "#   #", "#   #"],
+    "B": ["#### ", "#   #", "#   #", "#### ", "#   #", "#   #", "#### "],
+    "C": [" ####", "#    ", "#    ", "#    ", "#    ", "#    ", " ####"],
+    "D": ["#### ", "#   #", "#   #", "#   #", "#   #", "#   #", "#### "],
+    "E": ["#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#####"],
+    "F": ["#####", "#    ", "#    ", "#### ", "#    ", "#    ", "#    "],
+    "G": [" ####", "#    ", "#    ", "# ###", "#   #", "#   #", " ### "],
+    "H": ["#   #", "#   #", "#   #", "#####", "#   #", "#   #", "#   #"],
+    "I": [" ### ", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", " ### "],
+    "J": ["  ###", "   # ", "   # ", "   # ", "   # ", "#  # ", " ##  "],
+    "K": ["#   #", "#  # ", "# #  ", "##   ", "# #  ", "#  # ", "#   #"],
+    "L": ["#    ", "#    ", "#    ", "#    ", "#    ", "#    ", "#####"],
+    "M": ["#   #", "## ##", "# # #", "# # #", "#   #", "#   #", "#   #"],
+    "N": ["#   #", "##  #", "##  #", "# # #", "#  ##", "#  ##", "#   #"],
+    "O": [" ### ", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "],
+    "P": ["#### ", "#   #", "#   #", "#### ", "#    ", "#    ", "#    "],
+    "Q": [" ### ", "#   #", "#   #", "#   #", "# # #", "#  # ", " ## #"],
+    "R": ["#### ", "#   #", "#   #", "#### ", "# #  ", "#  # ", "#   #"],
+    "S": [" ####", "#    ", "#    ", " ### ", "    #", "    #", "#### "],
+    "T": ["#####", "  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "  #  "],
+    "U": ["#   #", "#   #", "#   #", "#   #", "#   #", "#   #", " ### "],
+    "V": ["#   #", "#   #", "#   #", "#   #", "#   #", " # # ", "  #  "],
+    "W": ["#   #", "#   #", "#   #", "# # #", "# # #", "## ##", "#   #"],
+    "X": ["#   #", "#   #", " # # ", "  #  ", " # # ", "#   #", "#   #"],
+    "Y": ["#   #", "#   #", " # # ", "  #  ", "  #  ", "  #  ", "  #  "],
+    "Z": ["#####", "    #", "   # ", "  #  ", " #   ", "#    ", "#####"],
+    "0": [" ### ", "#  ##", "# # #", "##  #", "#   #", "#   #", " ### "],
+    "1": ["  #  ", " ##  ", "  #  ", "  #  ", "  #  ", "  #  ", " ### "],
+    "2": [" ### ", "#   #", "    #", "   # ", "  #  ", " #   ", "#####"],
+    "3": ["#### ", "    #", "    #", " ### ", "    #", "    #", "#### "],
+    "4": ["   # ", "  ## ", " # # ", "#  # ", "#####", "   # ", "   # "],
+    "5": ["#####", "#    ", "#### ", "    #", "    #", "#   #", " ### "],
+    "6": [" ### ", "#    ", "#    ", "#### ", "#   #", "#   #", " ### "],
+    "7": ["#####", "    #", "   # ", "   # ", "  #  ", "  #  ", "  #  "],
+    "8": [" ### ", "#   #", "#   #", " ### ", "#   #", "#   #", " ### "],
+    "9": [" ### ", "#   #", "#   #", " ####", "    #", "    #", " ### "],
+    " ": ["     ", "     ", "     ", "     ", "     ", "     ", "     "],
+    ".": ["     ", "     ", "     ", "     ", "     ", " ##  ", " ##  "],
+    ",": ["     ", "     ", "     ", "     ", " ##  ", " ##  ", " #   "],
+    "-": ["     ", "     ", "     ", " ### ", "     ", "     ", "     "],
+    ":": ["     ", " ##  ", " ##  ", "     ", " ##  ", " ##  ", "     "],
+    ";": ["     ", " ##  ", " ##  ", "     ", " ##  ", " ##  ", " #   "],
+    "'": ["  #  ", "  #  ", "  #  ", "     ", "     ", "     ", "     "],
+    "/": ["    #", "    #", "   # ", "  #  ", " #   ", "#    ", "#    "],
+    "(": ["   # ", "  #  ", " #   ", " #   ", " #   ", "  #  ", "   # "],
+    ")": [" #   ", "  #  ", "   # ", "   # ", "   # ", "  #  ", " #   "],
+    "&": [" ##  ", "#  # ", "# #  ", " #   ", "# # #", "#  # ", " ## #"],
+    "%": ["##  #", "## # ", "   # ", "  #  ", " #   ", "# ###", "#  ##"],
+    "+": ["     ", "  #  ", "  #  ", "#####", "  #  ", "  #  ", "     "],
+    "!": ["  #  ", "  #  ", "  #  ", "  #  ", "  #  ", "     ", "  #  "],
+    "?": [" ### ", "#   #", "    #", "   # ", "  #  ", "     ", "  #  "],
 }
 
+CELL_W = 5
+CELL_H = 7
 
-def text_width(s, scale):
-    return len(s) * 6 * scale - scale
+
+def measure(text, scale):
+    """Pixel width of text at the given scale, one cell gap per glyph."""
+    return len(text) * (CELL_W + 1) * scale - scale
 
 
-def draw_text(x, y, s, scale, color):
-    for ci, ch in enumerate(s):
-        glyph = FONT.get(ch)
-        if glyph is None:
+def put_text(sheet, x, y, text, scale, colour):
+    """Draw text left-aligned at (x, y); returns the x just past it."""
+    cursor = x
+    for ch in text:
+        rows = GLYPHS.get(ch)
+        if rows is None:
+            cursor += (CELL_W + 1) * scale
             continue
-        cx = x + ci * 6 * scale
-        for r in range(7):
-            row = glyph[r]
-            for cc in range(5):
-                if row[cc] == '1':
-                    rect(cx + cc * scale, y + r * scale, scale, scale, color)
+        for ry, row in enumerate(rows):
+            for rx, cell in enumerate(row):
+                if cell == "#":
+                    sheet.block(cursor + rx * scale, y + ry * scale,
+                                scale, scale, colour)
+        cursor += (CELL_W + 1) * scale
+    return cursor
 
 
-def wrap(text, scale, max_w):
-    """Greedy word wrap; returns a list of lines that fit max_w pixels."""
-    lines, cur = [], ""
+def centred(sheet, cx, y, text, scale, colour):
+    put_text(sheet, cx - measure(text, scale) // 2, y, text, scale, colour)
+
+
+def wrap_lines(text, max_width, scale):
+    """Greedy word wrap; returns a list of lines that fit max_width."""
+    lines = []
+    current = ""
     for word in text.split(" "):
-        trial = word if not cur else cur + " " + word
-        if text_width(trial, scale) <= max_w or not cur:
-            cur = trial
+        trial = word if not current else current + " " + word
+        if measure(trial, scale) <= max_width or not current:
+            current = trial
         else:
-            lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
     return lines
 
 
-# ---------------------------------------------------------------- pictograms
-# Each icon draws inside an 84x84 box whose top-left corner is (bx, by).
+# --------------------------------------------------------------- pictograms
 
-def icon_blast(bx, by):
-    # explosion starburst: red outer star, orange core, grey smoke puffs
-    star = [(-30, 3), (-24, 6), (-18, 10), (-12, 8), (-6, 15),
-            (0, 19), (6, 15), (12, 8), (18, 10), (24, 6), (30, 3)]
-    cx, cy = bx + 42, by + 44
-    for dy, hw in star:
-        rect(cx - hw, cy + dy - 3, hw * 2, 6, RED)
-    core = [(-18, 2), (-12, 5), (-6, 9), (0, 12), (6, 9), (12, 5), (18, 2)]
-    for dy, hw in core:
-        rect(cx - hw, cy + dy - 3, hw * 2, 6, ORANGE)
-    rect(cx - 4, cy - 4, 8, 8, YELLOW)
-    rect(bx + 8, by + 8, 10, 8, SLATE)
-    rect(bx + 66, by + 12, 8, 8, SLATE)
-    rect(bx + 62, by + 68, 10, 6, SLATE)
+def pic_blast(sheet, x, y, size):
+    """Explosion burst: layered diamonds in hot colours on dark slate."""
+    cx, cy = x + size // 2, y + size // 2
+    sheet.block(x, y, size, size, (38, 44, 58))
+    for half, colour in ((40, (196, 52, 28)), (30, (232, 122, 24)),
+                         (20, (244, 196, 48)), (10, (250, 240, 180))):
+        for step in range(-half, half + 1):
+            wide = half - abs(step)
+            sheet.block(cx - wide, cy + step, wide * 2 + 1, 1, colour)
+            sheet.block(cx + step, cy - wide, 1, wide * 2 + 1, colour)
+    sheet.disc(cx, cy, 5, 5, (250, 240, 180))
 
 
-def icon_ballot(bx, by):
-    # ballot paper with a check mark dropping into a ballot box
-    rect(bx + 28, by + 4, 28, 26, WHITE)
-    rect(bx + 28, by + 4, 28, 2, INK)
-    rect(bx + 28, by + 28, 28, 2, INK)
-    rect(bx + 28, by + 4, 2, 26, INK)
-    rect(bx + 54, by + 4, 2, 26, INK)
-    # check mark in red
-    rect(bx + 33, by + 16, 5, 8, RED)
-    rect(bx + 38, by + 20, 5, 8, RED)
-    rect(bx + 43, by + 10, 5, 12, RED)
-    # ballot box
-    rect(bx + 12, by + 34, 60, 42, BLUE)
-    rect(bx + 12, by + 34, 60, 4, NAVY)
-    rect(bx + 22, by + 30, 40, 6, NAVY)
-    rect(bx + 12, by + 76, 60, 4, NAVY)
-    draw_text(bx + 26, by + 48, "VOTE", 2, WHITE)
+def pic_ballot(sheet, x, y, size):
+    """Ballot box with a checked slip above it."""
+    sheet.block(x, y, size, size, (222, 232, 240))
+    sheet.block(x + 22, y + 14, 52, 34, (252, 252, 250))
+    sheet.frame(x + 22, y + 14, 52, 34, INK, 2)
+    # red tick on the slip, drawn as a diagonal check mark
+    for step in range(3):
+        sheet.block(x + 30 + step * 4, y + 30 + step * 4, 4, 4, RED)
+    for step in range(5):
+        sheet.block(x + 42 + step * 4, y + 38 - step * 4, 4, 4, RED)
+    sheet.block(x + 18, y + 56, 60, 30, (44, 84, 128))
+    sheet.frame(x + 18, y + 56, 60, 30, INK, 2)
+    sheet.block(x + 36, y + 52, 24, 5, INK)
+    put_text(sheet, x + 28, y + 66, "VOTE", 2, (252, 252, 250))
 
 
-def icon_cross(bx, by):
-    # medical cross: red cross on a white disc, for the MSF clinic story
-    for dy, hw in [(-30, 8), (-24, 14), (-18, 20), (-12, 25), (-6, 28),
-                   (0, 30), (6, 28), (12, 25), (18, 20), (24, 14), (30, 8)]:
-        rect(bx + 42 - hw, by + 42 + dy - 3, hw * 2, 6, WHITE)
-    rect(bx + 36, by + 14, 12, 56, RED)
-    rect(bx + 14, by + 36, 56, 12, RED)
+def pic_cross(sheet, x, y, size):
+    """Red cross on a pale field, the aid-workers' emblem."""
+    sheet.block(x, y, size, size, (240, 236, 224))
+    cx, cy = x + size // 2, y + size // 2
+    sheet.block(cx - 12, cy - 34, 24, 68, RED)
+    sheet.block(cx - 34, cy - 12, 68, 24, RED)
 
 
-def icon_dome(bx, by):
-    # parliament building: domed roof, columns and steps
-    rect(bx + 38, by + 4, 8, 8, GOLD)
-    rect(bx + 30, by + 12, 24, 6, GOLD)
-    rect(bx + 22, by + 18, 40, 6, GOLD)
-    rect(bx + 14, by + 24, 56, 6, NAVY)
-    for cx0 in (16, 30, 44, 58):
-        rect(bx + cx0, by + 32, 8, 30, NAVY)
-    rect(bx + 10, by + 62, 64, 5, NAVY)
-    rect(bx + 6, by + 68, 72, 5, GOLD)
-    rect(bx + 2, by + 74, 80, 4, NAVY)
+def pic_parliament(sheet, x, y, size):
+    """A columned parliament house under a triangular roof."""
+    sheet.block(x, y, size, size, (226, 228, 238))
+    cx = x + size // 2
+    sheet.triangle(cx, y + 12, 34, 18, GOLD)
+    sheet.block(x + 16, y + 32, 64, 4, INK)
+    for i in range(4):
+        px = x + 20 + i * 16
+        sheet.block(px, y + 38, 8, 40, INK)
+    sheet.block(x + 14, y + 80, 68, 5, INK)
 
 
-def icon_scales(bx, by):
-    # scales of justice in gold on navy
-    rect(bx + 40, by + 10, 4, 58, GOLD)
-    rect(bx + 14, by + 14, 56, 4, GOLD)
-    rect(bx + 38, by + 6, 8, 5, GOLD)
-    for px0 in (12, 56):
-        rect(bx + px0 + 2, by + 18, 2, 26, GOLD)
-        rect(bx + px0 + 16, by + 18, 2, 26, GOLD)
-        rect(bx + px0, by + 44, 20, 4, GOLD)
-    rect(bx + 28, by + 68, 28, 6, GOLD)
+def pic_scales(sheet, x, y, size):
+    """Scales of justice: post, beam, two hanging pans, base."""
+    sheet.block(x, y, size, size, (238, 234, 214))
+    cx, cy = x + size // 2, y + size // 2
+    sheet.block(cx - 2, y + 16, 4, 58, (150, 118, 32))
+    sheet.block(cx - 30, y + 18, 60, 4, (150, 118, 32))
+    sheet.disc(cx, y + 18, 5, 5, (150, 118, 32))
+    for sign in (-1, 1):
+        px = cx + sign * 28
+        sheet.block(px, y + 22, 2, 20, (150, 118, 32))
+        sheet.triangle(px + 1, y + 42, 14, 12, (196, 158, 48))
+    sheet.block(cx - 16, y + 74, 32, 5, (150, 118, 32))
 
 
-def icon_rugby(bx, by):
-    # rugby ball: brown oval with white stripes, on green ground
-    rect(bx + 6, by + 66, 72, 6, OLIVE)
-    for dy, hw in [(-24, 6), (-18, 16), (-12, 24), (-6, 29),
-                   (0, 31), (6, 29), (12, 24), (18, 16), (24, 6)]:
-        rect(bx + 42 - hw, by + 38 + dy - 3, hw * 2, 6, BROWN)
-    # white end stripes
-    for dy, hw in [(-22, 8), (-18, 13), (-14, 16)]:
-        rect(bx + 42 - hw, by + 38 + dy - 3, hw * 2, 6, WHITE)
-    for dy, hw in [(14, 16), (18, 13), (22, 8)]:
-        rect(bx + 42 - hw, by + 38 + dy - 3, hw * 2, 6, WHITE)
-    # laces
-    rect(bx + 38, by + 32, 8, 4, WHITE)
-    rect(bx + 38, by + 40, 8, 4, WHITE)
+def pic_rugby(sheet, x, y, size):
+    """A rugby ball with a white band and laces, on grass green."""
+    sheet.block(x, y, size, size, (214, 228, 196))
+    cx, cy = x + size // 2, y + size // 2
+    sheet.disc(cx, cy, 36, 22, (122, 84, 52))
+    sheet.block(cx - 36, cy - 5, 72, 10, (248, 248, 244))
+    sheet.block(cx - 2, cy - 12, 4, 24, (60, 40, 28))
+    for off in (-8, -4, 0, 4, 8):
+        sheet.block(cx - 8 + off, cy - 2, 16, 2, (60, 40, 28))
+    sheet.block(x + 10, y + size - 12, size - 20, 4, (96, 140, 72))
 
 
-# ---------------------------------------------------------------- stories
-# (tag, accent, icon fn, headline, detail, source line)
+# ------------------------------------------------------------------ stories
+
 STORIES = [
-    ("01 AFGHANISTAN", RUST, icon_blast,
-     "SCHOOL BLAST KILLS 7 IN KUNAR",
-     "MINING EXPLOSIVES DEPOT BESIDE SCHOOL BLOWS UP; 99 HURT",
-     "SOURCE: REUTERS - 28 NOV"),
-    ("02 TAIWAN", BLUE, icon_ballot,
-     "TAIWAN VOTES AS CHINA SENDS JETS",
-     "LOCAL POLLS AND NUCLEAR VOTE; 33 WARPLANES, 8 SHIPS NEAR ISLAND",
-     "SOURCE: REUTERS - 28 NOV"),
-    ("03 GAZA", TEAL, icon_cross,
-     "ISRAELI STRIKE KILLS TWO MSF STAFF",
-     "TWO AID WORKERS KILLED OUTSIDE GAZA CITY CLINIC",
-     "SOURCE: GUARDIAN, MSF - 28 NOV"),
-    ("04 AUSTRALIA", PURPLE, icon_dome,
-     "VICTORIA ENDS 12 YEARS OF LABOR RULE",
-     "LIBERALS WIN LANDSLIDE; JESS WILSON TO BE PREMIER",
-     "SOURCE: AP - 28 NOV"),
-    ("05 KENYA", OLIVE, icon_scales,
-     "CULT LEADER GUILTY OF 123 DEATHS",
-     "MACKENZIE TOLD FOLLOWERS TO FAST TO DEATH IN SHAKAHOLA",
-     "SOURCE: AP - 28 NOV"),
-    ("06 SPORT", NAVY, icon_rugby,
-     "ALL BLACKS BEAT ENGLAND 26-8",
-     "NEW ZEALAND TAKE THIRD PLACE AT TWICKENHAM",
-     "SOURCE: REUTERS - 28 NOV"),
+    {
+        "num": "01", "place": "AFGHANISTAN", "band": (176, 72, 32),
+        "pic": pic_blast,
+        "head": "SCHOOL BLAST KILLS 7 IN KUNAR",
+        "body": "MINING-EXPLOSIVES DEPOT BESIDE A SCHOOL IN ASADABAD BLOWS UP; 99 HURT",
+        "src": "SOURCE: REUTERS - 28 NOV",
+    },
+    {
+        "num": "02", "place": "TAIWAN", "band": (52, 96, 140),
+        "pic": pic_ballot,
+        "head": "TAIWAN VOTES AS CHINA SENDS JETS",
+        "body": "LOCAL POLLS AND NUCLEAR VOTE; 33 WARPLANES, 8 SHIPS NEAR ISLAND",
+        "src": "SOURCE: REUTERS - 28 NOV",
+    },
+    {
+        "num": "03", "place": "GAZA", "band": (0, 128, 128),
+        "pic": pic_cross,
+        "head": "ISRAELI STRIKE KILLS TWO MSF STAFF",
+        "body": "TWO AID WORKERS KILLED OUTSIDE A GAZA CITY CLINIC",
+        "src": "SOURCE: GUARDIAN, MSF - 28 NOV",
+    },
+    {
+        "num": "04", "place": "AUSTRALIA", "band": (110, 80, 160),
+        "pic": pic_parliament,
+        "head": "VICTORIA ENDS 12 YEARS OF LABOR RULE",
+        "body": "LIBERALS WIN LANDSLIDE; JESS WILSON TO BE PREMIER",
+        "src": "SOURCE: AP - 28 NOV",
+    },
+    {
+        "num": "05", "place": "KENYA", "band": (120, 120, 40),
+        "pic": pic_scales,
+        "head": "CULT LEADER GUILTY OF 123 DEATHS",
+        "body": "PAUL MACKENZIE; SHAKAHOLA FAST-TO-DEATH CULT",
+        "src": "SOURCE: AP - 28 NOV",
+    },
+    {
+        "num": "06", "place": "SPORT", "band": (30, 45, 80),
+        "pic": pic_rugby,
+        "head": "ALL BLACKS BEAT ENGLAND 26-8",
+        "body": "NEW ZEALAND TAKE THIRD PLACE AT TWICKENHAM",
+        "src": "SOURCE: REUTERS - 28 NOV",
+    },
 ]
 
 
-def draw_card(x0, y0, w, h, story):
-    tag, accent, icon, headline, detail, source = story
-    rect(x0, y0, w, h, CARD)
-    # border
-    rect(x0, y0, w, 3, NAVY)
-    rect(x0, y0 + h - 3, w, 3, NAVY)
-    rect(x0, y0, 3, h, NAVY)
-    rect(x0 + w - 3, y0, 3, h, NAVY)
-    # tag band
-    rect(x0 + 3, y0 + 3, w - 6, 30, accent)
-    draw_text(x0 + 14, y0 + 11, tag, 2, WHITE)
-    # pictogram
-    rect(x0 + 14, y0 + 44, 84, 84, ICON_BG)
-    rect(x0 + 14, y0 + 44, 84, 2, INK)
-    rect(x0 + 14, y0 + 126, 84, 2, INK)
-    rect(x0 + 14, y0 + 44, 2, 84, INK)
-    rect(x0 + 96, y0 + 44, 2, 84, INK)
-    icon(x0 + 14, y0 + 44)
-    # headline, wrapped, scale 3
-    lines = wrap(headline, 3, w - 126)
-    for i, line in enumerate(lines):
-        draw_text(x0 + 112, y0 + 48 + i * 22, line, 3, INK)
-    # detail, wrapped, scale 2
-    dlines = wrap(detail, 2, w - 28)
-    for i, line in enumerate(dlines):
-        draw_text(x0 + 14, y0 + 142 + i * 15, line, 2, INK)
-    # source line
-    draw_text(x0 + 14, y0 + 204, source, 2, GREY)
+def draw_card(sheet, story, x, y, w, h):
+    sheet.block(x, y, w, h, PAPER)
+    sheet.frame(x, y, w, h, NAVY, 3)
+    # header band: number + place
+    sheet.block(x + 3, y + 3, w - 6, 34, story["band"])
+    put_text(sheet, x + 14, y + 11, story["num"] + "  " + story["place"],
+             2, (255, 255, 255))
+    # pictogram on the left, headline beside it
+    pic_x, pic_y = x + 14, y + 50
+    sheet.frame(pic_x, pic_y, 96, 96, NAVY, 2)
+    story["pic"](sheet, pic_x + 2, pic_y + 2, 92)
+    head_lines = wrap_lines(story["head"], w - 138, 3)
+    hy = pic_y + 4
+    for line in head_lines:
+        put_text(sheet, pic_x + 110, hy, line, 3, INK)
+        hy += 26
+    # body text under the pictogram row
+    by = y + 158
+    for line in wrap_lines(story["body"], w - 28, 2):
+        put_text(sheet, x + 14, by, line, 2, INK)
+        by += 18
+    # source line pinned near the card's foot
+    put_text(sheet, x + 14, y + h - 24, story["src"], 2, MUTED)
 
 
-def build():
-    fill(PAPER)
+def build_poster():
+    sheet = Sheet(WIDTH, HEIGHT, CREAM)
     # masthead
-    rect(28, 28, 968, 140, NAVY)
-    title = "THE WORLD IN ONE DAY"
-    draw_text((W - text_width(title, 5)) // 2, 48, title, 5, WHITE)
-    date = "SATURDAY, 28 NOVEMBER 2026"
-    draw_text((W - text_width(date, 4)) // 2, 106, date, 4, GOLD)
-    rect(28, 168, 968, 4, GOLD)
-    # kicker
-    kicker = "SIX STORIES FROM AROUND THE WORLD"
-    draw_text((W - text_width(kicker, 2)) // 2, 192, kicker, 2, RED)
-    # story grid: 2 columns x 3 rows
-    cell_w, cell_h = 476, 232
+    sheet.block(28, 28, WIDTH - 56, 142, NAVY)
+    centred(sheet, WIDTH // 2, 48, "THE WORLD IN ONE DAY", 6, (255, 255, 255))
+    centred(sheet, WIDTH // 2, 108, "SATURDAY, 28 NOVEMBER 2026", 4, GOLD)
+    sheet.block(28, 174, WIDTH - 56, 4, GOLD)
+    # strapline
+    centred(sheet, WIDTH // 2, 196, "SIX STORIES FROM AROUND THE WORLD",
+            2, RED)
+    # story grid: two columns, three rows
+    card_w = (WIDTH - 56 - 16) // 2
+    card_h = 232
     for i, story in enumerate(STORIES):
-        col, row = i % 2, i // 2
-        x0 = 28 + col * (cell_w + 16)
-        y0 = 222 + row * (cell_h + 14)
-        draw_card(x0, y0, cell_w, cell_h, story)
+        col = i % 2
+        row = i // 2
+        x = 28 + col * (card_w + 16)
+        y = 224 + row * (card_h + 14)
+        draw_card(sheet, story, x, y, card_w, card_h)
     # footer
-    foot1 = "SOURCES: REUTERS - AP - GUARDIAN - MSF - SKY SPORTS"
-    draw_text((W - text_width(foot1, 2)) // 2, 958, foot1, 2, GREY)
-    foot2 = "ALL EVENTS FROM SATURDAY 28 NOVEMBER 2026"
-    draw_text((W - text_width(foot2, 2)) // 2, 980, foot2, 2, GREY)
+    centred(sheet, WIDTH // 2, 962,
+            "SOURCES: REUTERS - AP - GUARDIAN - MSF", 2, MUTED)
+    centred(sheet, WIDTH // 2, 984,
+            "ALL EVENTS FROM SATURDAY 28 NOVEMBER 2026", 2, MUTED)
+    return sheet
 
 
-# ---------------------------------------------------------------- PNG encode
-def chunk(ctype, data):
-    out = struct.pack(">I", len(data)) + ctype + data
-    out += struct.pack(">I", zlib.crc32(ctype + data) & 0xFFFFFFFF)
+# --------------------------------------------------------------------- PNG
+
+def chunk(kind, payload):
+    out = struct.pack(">I", len(payload)) + kind + payload
+    out += struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
     return out
 
 
-def write_png(path):
+def encode_png(sheet):
     raw = bytearray()
-    for y in range(H):
+    for yy in range(sheet.height):
         raw.append(0)  # filter: none
-        raw += buf[y * W * 3:(y + 1) * W * 3]
-    ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
-    png = b"\x89PNG\r\n\x1a\n"
-    png += chunk(b"IHDR", ihdr)
-    png += chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-    png += chunk(b"IEND", b"")
-    with open(path, "wb") as f:
-        f.write(png)
-    return png
+        start = yy * sheet.width * 3
+        raw += sheet.pixels[start:start + sheet.width * 3]
+    ihdr = struct.pack(">IIBBBBB", sheet.width, sheet.height,
+                       8, 2, 0, 0, 0)  # 8-bit, truecolour
+    data = b"\x89PNG\r\n\x1a\n"
+    data += chunk(b"IHDR", ihdr)
+    data += chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+    data += chunk(b"IEND", b"")
+    return data
+
+
+def main():
+    target = sys.argv[1] if len(sys.argv) > 1 else "entry.png"
+    png = encode_png(build_poster())
+    with open(target, "wb") as fh:
+        fh.write(png)
+    digest = hashlib.sha256(png).hexdigest()
+    print(f"wrote {target}: {WIDTH}x{HEIGHT}, {len(png)} bytes, "
+          f"sha256 {digest}")
 
 
 if __name__ == "__main__":
-    build()
-    data = write_png("entry.png")
-    print("entry.png: %d bytes" % len(data))
-    print("sha256: %s" % hashlib.sha256(data).hexdigest())
+    main()
